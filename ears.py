@@ -92,6 +92,13 @@ class Key:
             self.key = None
 
 
+def shift_key(key, rate):
+    """The key as heard when the song plays `rate` times as fast."""
+    cents = key[2] + 1200 * float(np.log2(rate))
+    notes = round(cents / 100)
+    return (key[0] + notes) % 12, key[1], round(cents - 100 * notes)
+
+
 def key_name(key):
     return f"{NOTES[key[0]]} {'min' if key[1] else 'maj'}"
 

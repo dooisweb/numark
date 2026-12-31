@@ -10,14 +10,18 @@ SLOWEST, FASTEST = 70.0, 140.0  # one octave, so 75 and 150 both read as 75
 HARMONICS = ((1, 1.0), (2, 1.0), (4, 0.7))
 
 
+def band_edges():
+    """Eight bands from bass to cymbals, so a kick counts as much as a hi-hat."""
+    edges = np.geomspace(40, 12000, 9) * FFT / RATE
+    return np.unique(np.maximum(1, np.round(edges).astype(int)))
+
+
 class Tempo:
     """Feed 10 ms stereo blocks; `bpm` is a steady value or None."""
 
     def __init__(self):
         self.window = np.hanning(FFT).astype("f4")
-        # Eight bands from bass to cymbals, so a kick counts as much as a hi-hat.
-        edges = np.geomspace(40, 12000, 9) * FFT / RATE
-        self.edges = np.unique(np.maximum(1, np.round(edges).astype(int)))
+        self.edges = band_edges()
         self.clear()
 
     def reset(self):

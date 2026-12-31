@@ -19,6 +19,7 @@ import ears  # noqa: E402
 import player  # noqa: E402
 import recorder  # noqa: E402
 import spotify  # noqa: E402
+import sync  # noqa: E402
 from meter import VUMeter  # noqa: E402
 from tempo import Tempo, speed_error  # noqa: E402
 from widgets import Display, Fader, Knob, Pad, Strip, install_style  # noqa: E402
@@ -29,8 +30,7 @@ SAVED = os.path.join(GLib.get_user_config_dir(), "turntable-mixer.json")
 
 def load_settings():
     """Return ({channel: Settings}, crossfader position)."""
-    # Spotify starts lower: it is mastered much louder than the turntable's signal.
-    settings = {"turntable": mixer.Settings(1.0, mixer.TURNTABLE), "spotify": mixer.Settings(0.75)}
+    settings = {"turntable": mixer.Settings(1.0, mixer.TURNTABLE), "spotify": mixer.Settings(1.0)}
     fader = 0.5
     try:
         with open(SAVED) as f:
@@ -366,6 +366,10 @@ class Window(Gtk.ApplicationWindow):
         self.beats = {"turntable": Tempo(), "spotify": Tempo()}
         self.keys = {name: ears.Key() for name in self.beats}
         self.waves = {name: ears.Wave() for name in self.beats}
+        # Tempo and key are found at the song's own speed, whatever beat sync does to it.
+        self.undo = {name: sync.Undo(self.beats[name], self.keys[name]) for name in self.beats}
+        self.sync = None
+        self.far = None  # tempos last reported as too far apart
         self.side = ears.SideEnd()
         self.handover = 0  # automix: until when to wait for spotify to start playing
         self.glide_step = 5
@@ -394,6 +398,10 @@ class Window(Gtk.ApplicationWindow):
         if mixer.build_plugins():
             for name, settings in self.settings.items():
                 self.decks[name] = settings.deck = deck.Deck(mixer.PREFIX)
+            self.sync = sync.Sync(self.decks, self.undo, self.own_tempo)
+        self.normal = bool(saved.get("normalize", True)) and bool(self.decks)
+        for settings in self.settings.values():
+            settings.normal = self.normal
         platter = saved.get("platter")  # percent off, from the last speed check
         self.platter = platter if isinstance(platter, (int, float)) and abs(platter) <= 12 else None
         self.fixing = None
@@ -417,8 +425,14 @@ class Window(Gtk.ApplicationWindow):
         self.frame.set_child(body)
 
         top = Gtk.Box(spacing=10)
-        top.append(Gtk.Label(label="turntable mixer", xalign=0, hexpand=True,
-                             css_classes=["name"]))
+        self.sync_key = key("sync", sensitive=bool(self.sync), width_request=92)
+        self.sync_key.connect("clicked", self.on_sync)
+        self.normal_key = key("normalize", toggle=True, sensitive=bool(self.decks),
+                              active=self.normal)
+        self.normal_key.connect("toggled", self.on_normalize)
+        for button in (self.sync_key, self.normal_key):
+            top.append(button)
+        top.append(Gtk.Box(hexpand=True))
         self.output_key = key("output", light=True)
         self.output_key.connect("clicked", self.choose_output)
         self.meter_key = key("meter mix", toggle=True)
@@ -434,8 +448,12 @@ class Window(Gtk.ApplicationWindow):
         self.iso_key = key("isolator", toggle=True, sensitive=bool(self.decks),
                            active=self.settings["turntable"].isolator)
         self.iso_key.connect("toggled", self.on_isolator)
-        for button in (self.pads_key, self.fx_key, self.iso_key, self.output_key, self.meter_key, self.full_key, close):
+        for button in (self.pads_key, self.fx_key, self.iso_key, self.output_key, self.meter_key,
+                       self.full_key, close):
             top.append(button)
+        for button in (self.sync_key, self.normal_key, self.pads_key, self.fx_key, self.iso_key,
+                       self.output_key, self.meter_key, self.full_key, close):
+            button.add_css_class("top")
         body.append(top)
 
         self.display = Display()
@@ -704,11 +722,84 @@ class Window(Gtk.ApplicationWindow):
         self.apply_tone()
 
     def tempo_of(self, name):
+        """The BPM as heard and shown."""
+        bpm = self.own_tempo(name)
+        if not bpm or (name == "turntable" and self.source == "loop"):
+            return bpm
+        return bpm * self.undo[name].rate * (2 if self.doubled[name] else 1)
+
+    def own_tempo(self, name):
+        """The BPM at the song's own speed."""
         if name == "turntable" and self.source == "loop":
             d = self.decks[name]
             return 60 * audio.RATE / d.beat if d.tape is not None else None
-        bpm = self.beats[name].bpm
-        return bpm and bpm * (2 if self.doubled[name] else 1)
+        return self.beats[name].bpm
+
+    def key_of(self, name):
+        """The key as heard."""
+        if name == "turntable" and self.source == "loop":
+            return self.carried_key
+        found = self.keys[name].key
+        return found and ears.shift_key(found, self.undo[name].rate)
+
+    # --- normalize and beat sync
+    def on_normalize(self, button):
+        self.normal = button.get_active()
+        for settings in self.settings.values():
+            settings.normal = self.normal
+        self.tone_changed()
+        self.notice("normalize on: every song gets the same loudness" if self.normal
+                    else "normalize off: only the turntable is levelled")
+
+    def new_song(self, name):
+        """Another song started: measure its loudness afresh, at its normal speed."""
+        self.settings[name].song = (self.settings[name].song + 1) % 1000
+        self.tone_changed()
+        if self.sync:
+            self.sync.normal(name)
+
+    def on_sync(self, *_):
+        """Off, on, on but half a beat over (for songs that lock between the beats), off."""
+        s = self.sync
+        if not s.on:
+            s.on, s.half, self.far = True, False, None
+            s.follower = "spotify"
+            if self.source in ("app", "file") and self.cross.value > 50:
+                s.follower = "turntable"  # the one you hear least follows
+            self.follow_sync()
+            leader = next(n for n in self.names if n != s.follower)
+            self.notice(f"sync on: {self.names[s.follower]} follows {self.names[leader]}")
+        elif not s.half:
+            s.half = True
+            self.notice("sync moved over by half a beat, tap again to switch it off")
+        else:
+            s.on = s.half = False
+            self.notice("sync off, back to normal speed")
+        self.sync_key.set_label("sync +\u00bd" if s.half else "sync on" if s.on else "sync")
+        (self.sync_key.add_css_class if s.on else self.sync_key.remove_css_class)("lit")
+
+    def follow_sync(self):
+        s = self.sync
+        if not s:
+            return
+        place = self.cross.value
+        if self.source in ("turntable", "loop"):
+            s.follower = "spotify"  # a record cannot change its speed from here
+        elif place >= 99:
+            s.follower = "turntable"
+        elif place <= 1:
+            s.follower = "spotify"
+        s.audible = 1 < place if s.follower == "spotify" else place < 99
+        if self.player:
+            self.player.set_speed(s.rate("turntable"))
+        change = (s.rate(s.follower) - 1) * 100
+        self.display.sync = {"off": "", "waiting": "sync waits for both bpm", "far": "no sync",
+                             "moving": "syncing", "locked": f"in sync {change:+.1f}%"}[s.state]
+        if s.state == "far":
+            both = [self.own_tempo(name) for name in self.names]
+            if all(both) and self.far != [round(b) for b in both]:
+                self.far = [round(b) for b in both]
+                self.notice("{} and {} bpm are too far apart to sync".format(*self.far))
 
     def on_fx_off(self, *_):
         for effect in self.effects.values():
@@ -865,6 +956,8 @@ class Window(Gtk.ApplicationWindow):
             self.finish_recording()
         if self.play:
             self.stop_listening()
+        if self.sync:
+            self.sync.normal("turntable")
         if self.app:
             mixer.release(self.app)
         if self.player:
@@ -878,6 +971,9 @@ class Window(Gtk.ApplicationWindow):
             self.left = None
         self.source, self.app, self.player = kind, what if kind == "app" else None, new_player
         self.left_playing, self.left_tries, self.carry = False, 0, None
+        self.new_song("turntable")
+        if self.sync:
+            self.sync.channels["turntable"].nodes = set()
         self.doubled["turntable"] = False
         audio.stop(self.tap[0] if self.tap else None)
         self.tap, self.meter = None, VUMeter()
@@ -888,7 +984,7 @@ class Window(Gtk.ApplicationWindow):
 
         # Only the turntable needs levelling and extra body.
         settings.voice = mixer.TURNTABLE if kind == "turntable" else mixer.FULL_RANGE
-        tone = self.tones.get(kind, {"volume": 0.75, "bass": 0.0, "mid": 0.0, "treble": 0.0})
+        tone = self.tones.get(kind, {"volume": 1.0, "bass": 0.0, "mid": 0.0, "treble": 0.0})
         self.set_tone(**tone)
         self.button.set_active(kind != "turntable")
         self.button.set_sensitive(True)
@@ -944,10 +1040,20 @@ class Window(Gtk.ApplicationWindow):
             self.left_playing = self.player.playing()
         elif before and not self.left_playing and self.side.heard >= self.side.HEARD:
             self.side.ended = True  # the app stopped playing
+        if self.sync:
+            self.sync.channels["turntable"].nodes = self.nodes(
+                {"app": self.app, "file": mixer.FILE}.get(self.source))
         self.left_tries = 0 if settled else self.left_tries + 1
         if 0 < self.left_tries <= 20:
             self.schedule()
         self.show_left_state()
+
+    @staticmethod
+    def nodes(wanted):
+        try:
+            return mixer.stream_nodes(wanted) if wanted else set()
+        except (subprocess.SubprocessError, ValueError, OSError):
+            return set()
 
     def show_left_state(self):
         if not self.settings["turntable"].enabled:
@@ -1000,13 +1106,13 @@ class Window(Gtk.ApplicationWindow):
             self.banks["spotify"].leave()
             here.capture(60 * audio.RATE / bpm)
             beats = 4 if here.fits(4) else 2
-        found = self.keys["spotify"].key
+        found = self.key_of("spotify")
         if self.source != "loop":
             self.set_source("loop")
         # The loop already holds Spotify's tone, except for what comes after the loop engine.
         s = self.settings["spotify"]
         bands = {b: min(0.0, getattr(s, b)) if s.isolator else 0.0 for b in mixer.BANDS}
-        boost = max(0.0, s.bass, s.mid, s.treble)  # boosts lower the whole channel
+        boost = 0.0 if s.levelled() else max(0.0, s.bass, s.mid, s.treble)  # boosts lower the whole channel
         self.set_tone(volume=s.volume * 10 ** (-boost / 60), **bands)
         self.effects["turntable"].filter.set_value(self.effects["spotify"].filter.value)
         self.settings["turntable"].enabled = True
@@ -1047,7 +1153,7 @@ class Window(Gtk.ApplicationWindow):
 
     # --- listening along
     def listeners(self, name):
-        return self.beats[name], self.keys[name], self.waves[name]
+        return self.undo[name], self.waves[name]
 
     def forget(self, name):
         """Another song: start finding its tempo and key from scratch."""
@@ -1068,7 +1174,7 @@ class Window(Gtk.ApplicationWindow):
         double, now, one = 2 if self.doubled[name] else 1, tempo.position(), tempo.one
         beats, count = [], None
         if now is not None and tempo.bpm:
-            each = tempo.grid[2] / 3 / double  # display bars per beat
+            each = tempo.grid[2] / 3 / double / self.undo[name].rate  # display bars per beat
             start = (one or 0) * double
             for number in range(math.floor(now * double), math.floor(now * double) - 40, -1):
                 step = round(number - start)
@@ -1182,6 +1288,7 @@ class Window(Gtk.ApplicationWindow):
         if remote.title != self.song_title:
             self.song_title = remote.title
             self.forget("spotify")
+            self.new_song("spotify")
         self.play_key.set_label("pause" if remote.playing else "play")
         for button in (self.play_key, self.next_key, self.back_key):
             button.set_sensitive(remote.state == "ready")
@@ -1313,6 +1420,8 @@ class Window(Gtk.ApplicationWindow):
                                                          out["name"]) if out else (False, True))
         except (subprocess.SubprocessError, ValueError, OSError):
             self.spotify_playing, settled = False, False
+        if self.sync:
+            self.sync.channels["spotify"].nodes = self.nodes(mixer.SPOTIFY)
         self.route_tries = 0 if settled else self.route_tries + 1
         if 0 < self.route_tries <= 20:  # about 6 s, then wait for the next device event
             self.schedule()
@@ -1462,6 +1571,7 @@ class Window(Gtk.ApplicationWindow):
         self.follow_automix()
         self.follow_file()
         self.follow_carry()
+        self.follow_sync()
         if self.glide is not None:
             gap = self.glide - self.cross.value
             if abs(gap) <= self.glide_step:
@@ -1487,9 +1597,7 @@ class Window(Gtk.ApplicationWindow):
         show.playing = [bool(left), self.spotify_playing and self.settings["spotify"].enabled]
         for i, name in enumerate(self.beats):
             show.bpm[i] = self.tempo_of(name)
-        both = [k.key for k in self.keys.values()]
-        if self.source == "loop":
-            both[0] = self.carried_key
+        both = [self.key_of(name) for name in self.keys]
         show.keys = [ears.key_name(found) if found else "" for found in both]
         show.fit = ears.keys_fit(*both) if all(both) else None
         show.waves = [self.picture(name) for name in self.beats] if self.show_waves else None
@@ -1512,12 +1620,15 @@ class Window(Gtk.ApplicationWindow):
                 saved["curve"] = "sharp" if self.sharp else "smooth"
                 saved["center lock"] = self.center_lock
                 saved["waves"] = self.show_waves
+                saved["normalize"] = self.normal
                 saved["isolator"] = self.settings["turntable"].isolator
                 if self.platter is not None:
                     saved["platter"] = self.platter
                 json.dump(saved, f, indent=2)
         except OSError:
             pass
+        if self.sync:
+            self.sync.close()
         mixer.release(mixer.SPOTIFY)  # give the apps their normal output back first
         if self.app:
             mixer.release(self.app)

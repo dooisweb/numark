@@ -5,6 +5,7 @@ Mix a USB turntable with Spotify, another app or your own music files on Linux. 
 ![The mixer: VU meters, waveforms, tone knobs, volume faders and crossfader](images/mixer.png)
 
 - **Mix:** tone knobs, volume and crossfader for two channels, played over Bluetooth, headphones or speakers
+- **Match:** beat sync and equal loudness between songs
 - **See:** VU meters, waveforms, BPM and musical key
 - **Play:** loops, samples, filter, echo, reverb and bass swap
 - **Record:** the turntable as lossless FLAC, with a speed check and correction
@@ -118,7 +119,7 @@ Bug reports and pull requests are welcome. For a bug, include your Linux version
 /usr/bin/python3 -m unittest
 ```
 
-`app.py` is the window, `mixer.py` the audio routing, `widgets.py` the knobs and display, and the `.c` files the audio plugins.
+`app.py` is the window, `mixer.py` the audio routing, `sync.py` the beat sync, `widgets.py` the knobs and display, and the `.c` files the audio plugins.
 
 ## License
 
