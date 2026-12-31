@@ -53,3 +53,7 @@ Made for a touchscreen: drag anywhere on a knob or fader, several fingers at onc
 Tests: `/usr/bin/python3 -m unittest`
 
 Needs (already on this Ubuntu 24.04): PipeWire, pulseaudio-utils, python3-gi, python3-gi-cairo, gir1.2-gtk-4.0, python3-numpy, ffmpeg, gcc.
+
+## License
+
+Copyright (C) 2026 david (dooisweb). Licensed under the GNU General Public License, version 3: see [LICENSE](LICENSE). It comes without any warranty.
