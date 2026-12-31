@@ -4,6 +4,7 @@ import subprocess
 import time
 
 import audio
+import mixer
 
 
 class FilePlayer:
@@ -25,6 +26,7 @@ class FilePlayer:
             self.length = 0.0
         self.decoder = self.output = None
         self.start, self.began = 0.0, 0.0
+        self.speed = 1.0  # set by beat sync
         self.wanted = True  # playing, or about to once its channel is ready
 
     def play(self, sink):
@@ -37,7 +39,7 @@ class FilePlayer:
         self.output = audio._spawn(
             ["pacat", "--playback", "--raw", "--format=float32le", f"--rate={audio.RATE}",
              "--channels=2", f"--device={sink}", "--latency-msec=100",
-             "--client-name=turntable-file", "--property=node.dont-reconnect=true"],
+             f"--client-name={mixer.FILE}", "--property=node.dont-reconnect=true"],
             stdin=self.decoder.stdout, stderr=subprocess.DEVNULL)
         self.decoder.stdout.close()
         self.began = time.monotonic()
@@ -48,8 +50,15 @@ class FilePlayer:
     def position(self):
         if not self.output:
             return self.start
-        now = max(self.start, self.start + time.monotonic() - self.began - 0.2)
+        now = max(self.start, self.start + (time.monotonic() - self.began - 0.2) * self.speed)
         return min(now, self.length) if self.length else now
+
+    def set_speed(self, speed):
+        """Keep the clock right when the speed changes."""
+        if speed != self.speed:
+            if self.output and time.monotonic() - self.began > 0.2:
+                self.start, self.began = self.position(), time.monotonic() - 0.2
+            self.speed = speed
 
     def ended(self):
         """True once, when the file has played to its end."""

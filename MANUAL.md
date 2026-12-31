@@ -8,6 +8,12 @@ Drag anywhere on a knob or fader, with several fingers at once if you like. The 
 - **Knobs:** drag up or down; double-tap for 0 dB. **flat** sets all three to 0.
 - **Crossfader:** in the middle both play equally. Double-tap to centre. **only turntable / only spotify** glides to one side; press again for both.
 - **output:** choose where to play. **meter mix:** show the final mix instead of the turntable input. Tap the display to clear a clip light.
+- **sync:** matches the tempo of one source to the other and moves its beats into place, usually within 20 seconds after both BPMs are known. Speed and pitch change together, like the pitch fader of a turntable.
+  - A record cannot be changed from here, so Spotify, the app or the file follows it. The same goes for a carried loop. Between two digital sources, the one you hear least when you press the key follows; after a complete fade, the silent one follows.
+  - Works up to 8% apart, or at half or double the tempo. Otherwise the message line says "no sync".
+  - It cannot know which beat is the first of a bar. If it locks between the beats, press again to move half a beat ("sync +½"); a third press switches it off.
+  - The message line shows "syncing", then "in sync" with the speed change. A new Spotify song starts at normal speed until its BPM is known. Closing the app restores the normal speed. Off each time the app opens.
+- **normalize:** brings every source to about the same loudness (-13.5 LUFS), measured before the volume faders, so equal faders sound equally loud. Within a song the level changes slowly, so quiet parts stay quieter. Off: only the turntable is levelled. Saved.
 - **Spotify** joins by itself when it plays on this computer. Closing the app gives it back its normal output.
 - **BPM:** shown for each source after about 11 seconds of music with a clear beat, always between 70 and 140. Tap a number to double it.
 - **source:** what the left channel plays: the turntable, another app that is playing (such as a browser), one of your recordings or any music file. Other sources get the neutral sound Spotify has, and their own knob positions. **pause** and **restart** work for files. Starts as the turntable each time the app opens.
@@ -35,7 +41,7 @@ Drag anywhere on a knob or fader, with several fingers at once if you like. The 
 - **Key:** shown beside the BPM after about 20 seconds, as it really sounds (a slow platter lowers it). When both keys are known, the message line says "keys fit" or "keys clash". Can be wrong, mostly between related keys.
 - **automix:** when a record side ends (8 seconds without music, after at least 20 seconds of it), starts Spotify and fades to it in 4 seconds. The left channel must be on. Another app or a file counts as ended when it stops. Off each time the app opens. Very quiet passages can look like the end.
 - **play / next / back:** control the Spotify app; the display shows the song, cover and progress. Covers are downloaded from Spotify's image servers.
-- **Turntable sound:** levelled automatically to about -14 LUFS, like Spotify, so quiet and loud records match. A fixed low-end lift (+6 dB below about 400 Hz) adds body. A limiter stops peaks from distorting. The limiter, effects and loops (`limiter.c`, `fx.c`, `looper.c`) are compiled on first start with `cc`.
+- **Turntable sound:** always levelled to about -13.5 LUFS, so quiet and loud records match. A fixed low-end lift (+6 dB below about 400 Hz) adds body. A limiter stops peaks from distorting. The limiter, effects and loops (`limiter.c`, `fx.c`, `looper.c`) are compiled on first start with `cc`.
 - **Tone:** -12 to +12 dB. Spotify: 100 Hz, 1 kHz, 8 kHz. Turntable: 200 Hz, 1.2 kHz, 3.5 kHz.
 - **Automatic** output uses Bluetooth if connected, then the system default output. It never uses the turntable's own USB output, which is silent.
 - If the turntable or the output disconnects, the turntable stops. It never switches to the laptop mic or speakers by itself.

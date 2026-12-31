@@ -37,6 +37,7 @@ button.key:disabled { color: #8b8782; }
 button.key:focus-visible { outline: 3px solid #1d1d1d; outline-offset: 2px; }
 button.key.light.lit { background: linear-gradient(#ff5a22, #f94b12); color: #1a0d06; border-color: #a52d05; }
 button.key.narrow { min-width: 40px; padding: 0 4px; }
+button.key.top { min-width: 54px; padding: 0 9px; }
 popover contents { background: #c9c5c0; padding: 12px; border: 2px solid #1d1d1d; border-radius: 0;
   box-shadow: none; margin: 0; }
 popover button.key { min-width: 300px; }
@@ -475,6 +476,7 @@ class Display(Gtk.DrawingArea):
         self.playing = [False, False]
         self.bpm = [None, None]
         self.keys = ["", ""]
+        self.sync = ""        # what beat sync is doing
         self.fit = None       # whether the two keys fit together, or None if unknown
         self.waves = None     # two (bars, beats, count) while the waveforms are shown
         self.recording = None  # seconds
@@ -524,6 +526,8 @@ class Display(Gtk.DrawingArea):
         status = self.warning or self.status
         if self.fit is not None and status in ("playing", "looping"):
             status += ", keys fit" if self.fit else ", keys clash"
+        if self.sync and status.startswith(("playing", "looping")):
+            status += ", " + self.sync
         text(cr, status, start, base, 15, ORANGE if self.warning else WHITE)
         cr.restore()
         cr.save()

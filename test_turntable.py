@@ -13,7 +13,8 @@ from meter import VUMeter, deflection
 from player import FilePlayer
 import recorder
 from deck import BUILD, Deck
-from ears import Key, SideEnd, Wave, key_name, keys_fit
+import sync
+from ears import Key, SideEnd, Wave, key_name, keys_fit, shift_key
 from tempo import Tempo, speed_error
 from mixer import PLUGINS, TURNTABLE, Settings, build_plugins, crossfade
 
@@ -138,6 +139,8 @@ class Tests(unittest.TestCase):
             handle = make(None, 48000)
             connect(handle, 4, target.ctypes.data)
             connect(handle, 5, top.ctypes.data)
+            for port, value in ((6, hold), (7, song), (8, on)):
+                connect(handle, port, value.ctypes.data)
             for at in range(0, n, 1024):
                 for port, a in enumerate((x, x, *out)):
                     connect(handle, port, a.ctypes.data + 4 * at)
@@ -146,6 +149,7 @@ class Tests(unittest.TestCase):
             return out[0]
 
         target, top = np.array([-14.0], "f4"), np.array([-1.0], "f4")
+        hold, song, on = (np.array([v], "f4") for v in (5, 0, 1))
         ends = [20 * np.log10(play(p)[-48000:].std()) for p in (0.06, 0.4)]
         self.assertAlmostEqual(ends[0], ends[1], delta=0.3)  # quiet and loud records match
         self.assertAlmostEqual(ends[0], -14 - 3, delta=0.6)  # two equal sides add 3 dB
@@ -457,6 +461,124 @@ class Tests(unittest.TestCase):
         size = np.abs(np.fft.rfft(x[:rate * 3] * np.hanning(rate * 3)))
         self.assertAlmostEqual(size.argmax() / 3, 1000, delta=0.4)
         self.assertLess(np.abs(x).max(), 0.95)
+
+    def test_normalize(self):
+        """Songs of different loudness match; inside a song, quiet parts stay quieter."""
+        make, connect, process = plugin("limiter")
+        rate, block = 48000, 960
+        knobs = {4: -13.5, 5: -1, 6: 20, 7: 0, 8: 1}
+        values = {port: np.array([v], "f4") for port, v in knobs.items()}
+
+        def play(parts):  # (seconds, peak, song, on)
+            handle, levels = make(None, rate), []
+            for port, value in values.items():
+                connect(handle, port, value.ctypes.data)
+            for seconds, peak, song, on in parts:
+                values[7][0], values[8][0] = song, on
+                n = rate * seconds
+                x = (peak * np.sin(2 * np.pi * 997 * np.arange(n) / rate)).astype("f4")
+                out = [np.zeros(n, "f4"), np.zeros(n, "f4")]
+                for at in range(0, n, block):
+                    for port, a in enumerate((x, x, *out)):
+                        connect(handle, port, a.ctypes.data + 4 * at)
+                    process(handle, block)
+                levels.append(20 * np.log10(out[0][-rate // 2:].std() * 2 ** 0.5 / peak))
+            return levels
+
+        first, second = play([(15, 0.4, 0, 1), (8, 0.1, 1, 1)])
+        self.assertAlmostEqual(second - first, 20 * np.log10(4), delta=0.4)
+        first, quiet = play([(25, 0.4, 0, 1), (4, 0.2, 0, 1)])
+        self.assertLess(quiet - first, 1.5)  # the same song: hardly follows
+        off, = play([(5, 0.4, 0, 0)])
+        self.assertAlmostEqual(off, 0, delta=0.001)
+
+    @staticmethod
+    def drums(bpm, seconds, seed, start=0.2):
+        rate, rng = 48000, np.random.default_rng(seed)
+        t = np.arange(7200) / rate
+        kick = 0.6 * np.sin(2 * np.pi * 60 * t) * np.exp(-30 * t)
+        hat = rng.normal(0, 0.1, 7200) * np.exp(-90 * t)
+        x, beat = rng.normal(0, 0.005, rate * seconds), 60 / bpm
+        for i in range(int((seconds - 1) / beat)):
+            for sound, at in ((kick, i), (hat, i), (hat, i + 0.5)):
+                at = int((start + at * beat) * rate)
+                x[at:at + 7200] += sound
+        return x.astype("f4")
+
+    def test_undo_speed(self):
+        """A song played 5 % fast is measured at its own tempo."""
+        x = self.drums(100, 40, 4)
+        fast = np.interp(np.arange(0, len(x) - 1, 1.05), np.arange(len(x)), x).astype("f4")
+        tempo = Tempo()
+        undo = sync.Undo(tempo)
+        undo.feed(np.zeros((480, 2), "f4"))
+        undo.rate = 1.05
+        for i in range(0, len(fast) - 480, 480):
+            undo.feed(np.column_stack([fast[i:i + 480]] * 2))
+        self.assertAlmostEqual(tempo.bpm, 100, delta=0.1)
+        self.assertAlmostEqual(tempo.count, len(x) / 480, delta=3)
+
+    def test_sync_match(self):
+        self.assertAlmostEqual(sync.match(97, 100)[0], 0.97)
+        speed, lead, own = sync.match(72, 140)  # double time
+        self.assertAlmostEqual(speed, 144 / 140)
+        self.assertAlmostEqual(lead, own * speed)
+        speed, lead, own = sync.match(140, 72)
+        self.assertAlmostEqual(speed, 70 / 72)
+        self.assertAlmostEqual(lead, own * speed)
+        self.assertIsNone(sync.match(97, 120))
+
+    def test_sync_locks(self):
+        """Beats end up together in what is really played, from any starting point."""
+        for lead_bpm, own_bpm, start, half in ((97, 100, 0.2, False), (102, 97, 0.45, False),
+                                               (72, 140, 0.33, False), (97, 100, 0.2, True)):
+            with self.subTest(leader=lead_bpm, follower=own_bpm, half=half):
+                rate, step = 48000, 12000
+                a, b = self.drums(lead_bpm, 60, 1), self.drums(own_bpm, 65, 2, start)
+
+                class Side:
+                    def __init__(self):
+                        self.out, self.song = np.zeros(0, "f4"), [0.0]
+
+                    def get(self, _field):
+                        return len(self.out)
+
+                    def heard(self, start, end):
+                        return np.column_stack([self.out[start:end]] * 2)
+
+                    def ahead_of(self, other):
+                        return len(self.out) - len(other.out)
+
+                decks = {"turntable": Side(), "spotify": Side()}
+                decks["spotify"].out = np.zeros(5000, "f4")  # counts need not agree
+                undos = {name: sync.Undo() for name in decks}
+                engine = sync.Sync(decks, undos, {"turntable": lead_bpm,
+                                                  "spotify": own_bpm}.get, start=False)
+                engine.on, engine.half = True, half
+                engine.channels["spotify"].nodes = {"1"}
+                speed, at, places = [1.0], 0.0, []
+                with unittest.mock.patch.object(
+                        sync.mixer, "set_speed", lambda _n, r, first: speed.__setitem__(0, r)):
+                    for i in range(200):
+                        where = at + np.arange(step) * speed[0]
+                        at += step * speed[0]
+                        decks["spotify"].out = np.concatenate((decks["spotify"].out, np.interp(
+                            where, np.arange(len(b)), b).astype("f4")))
+                        decks["turntable"].out = a[:(i + 1) * step]
+                        engine.step()
+                many = 2 if lead_bpm == 72 else 1
+                lead = ((200 * step / rate - 0.2) * lead_bpm / 60 * many) % 1
+                own = ((at / rate - start) * own_bpm / 60) % 1
+                gap = (own - lead + 0.5 * half + 0.5) % 1 - 0.5
+                self.assertEqual(engine.state, "locked")
+                self.assertLess(abs(gap) * 60 / own_bpm, 0.012)  # seconds
+                self.assertAlmostEqual(speed[0], lead_bpm * many / own_bpm, delta=0.002)
+
+    def test_shifted_key(self):
+        self.assertEqual(shift_key((9, True, 0), 2 ** (1 / 12)), (10, True, 0))
+        note, minor, cents = shift_key((0, False, 0), 0.97)
+        self.assertEqual((note, minor), (11, False))
+        self.assertAlmostEqual(cents, 47, delta=1)
 
     def test_beat_positions(self):
         rate, rng = 48000, np.random.default_rng(2)

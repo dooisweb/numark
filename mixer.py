@@ -14,6 +14,7 @@ BANDS = {"bass": "bq_lowshelf", "mid": "bq_peaking", "treble": "bq_highshelf"}
 RANGE_DB = 12
 PREFIX = "turntable-mix"
 SPOTIFY_SINK = PREFIX + "-spotify"
+FILE = "turntable-file"  # the name our file player plays under
 LEFT_SINK = PREFIX + "-left"  # for another app, a file or a carried loop
 
 TEMPLATE = """
@@ -71,8 +72,9 @@ class Voice:
 
     freq: where the tone knobs act (Hz).
     shape: fixed filters before the knobs, as (type, Hz, Q, dB).
-    loudness: automatic level in LUFS, with a limiter catching the peaks. None = neither;
-    the channel is then lowered by its largest boost to avoid distortion.
+    loudness: always level to this many LUFS, with a limiter catching the peaks. None = only
+    while normalize is on; otherwise the channel is lowered by its largest boost to avoid
+    distortion.
     """
 
     def __init__(self, bass, mid, treble, shape=(), loudness=None):
@@ -86,6 +88,7 @@ FULL_RANGE = Voice(100.0, 1000.0, 8000.0)
 TURNTABLE = Voice(200.0, 1200.0, 3500.0, loudness=-13.5,
                   shape=(("bq_highpass", 35.0, 0.7, 0.0), ("bq_lowshelf", 400.0, 0.6, 6.0)))
 CEILING_DB = -1.0
+LOUDNESS = TURNTABLE.loudness  # what normalize brings every source to
 
 
 CUT = 0.06  # part of the crossfader's travel, at each end, that a sharp curve uses
@@ -116,6 +119,8 @@ class Settings:
     period = 2.0    # seconds for the filter to close and open again
     space = 0.0     # reverb amount
     decay = 2.0     # reverb length in seconds
+    normal = False  # bring this source to the common loudness
+    song = 0        # changes with every song, so its loudness is measured afresh
     isolator = False  # knobs below zero fade their band out completely
     deck = None     # deck.Deck, for loops and pads
 
@@ -123,10 +128,13 @@ class Settings:
         self.voice = voice
         self.volume, self.bass, self.mid, self.treble = volume, 0.0, 0.0, 0.0
 
+    def levelled(self):
+        return (self.normal or self.voice.loudness is not None) and build_plugins()
+
     def controls(self):
         # Without a limiter, boosting lowers the whole channel by the same amount, so
         # the equalizer does not push loud music into distortion.
-        limited = self.voice.loudness is not None and build_plugins()
+        limited = self.levelled()
         boost = 0.0 if limited else max(0.0, self.bass, self.mid, self.treble)
         gain = self.volume ** 3 * 10 ** (-boost / 20) * self.fade * self.enabled
         tone = {band: getattr(self, band) for band in BANDS}
@@ -136,6 +144,12 @@ class Settings:
             tone = {band: max(0.0, db) for band, db in tone.items()}
         values = {f"{band}_{side}:Gain": tone[band] for side in "lr" for band in BANDS}
         if build_plugins():
+            fixed = self.voice.loudness is not None
+            values.update({"limiter:Target": self.voice.loudness if fixed else LOUDNESS,
+                           "limiter:Ceiling": CEILING_DB if limited else 0.0,
+                           # Records follow quickly; finished songs keep their quiet parts quiet.
+                           "limiter:Hold": 5.0 if fixed else 20.0,
+                           "limiter:Song": float(self.song), "limiter:On": float(limited)})
             values.update({"fx:Volume": gain, "fx:Filter": self.filter, "fx:Bass": self.low_end,
                            "fx:Echo": self.echo, "fx:Time": self.delay,
                            "fx:Wave": self.wave, "fx:Period": self.period,
@@ -160,8 +174,9 @@ def _graph(settings):
     stages += [(band, label, voice.freq[band], 0.7, values[f"{band}_l:Gain"])
                for band, label in BANDS.items()]
     chain = []
-    if native and voice.loudness is not None:
-        chain.append(("limiter", {"Target": voice.loudness, "Ceiling": CEILING_DB}))
+    if native:
+        chain.append(("limiter", {k[8:]: v for k, v in values.items()
+                                  if k.startswith("limiter:")}))
     if native and settings.deck:
         chain.append(("looper", {}))
     if native:
@@ -256,6 +271,28 @@ def app_streams(wanted):
         if name == wanted if isinstance(wanted, str) else wanted.search(ident):
             found.append((s["index"], s["sink"], not s["corked"], name))
     return found
+
+
+def stream_nodes(wanted):
+    """PipeWire's ids of an app's streams, or of our own file player's (FILE)."""
+    if wanted == FILE:
+        return {s["properties"]["object.id"] for s in audio._pactl("sink-inputs")
+                if s.get("properties", {}).get("application.name") == FILE}
+    index = {i for i, *_ in app_streams(wanted)}
+    return {s["properties"]["object.id"] for s in audio._pactl("sink-inputs")
+            if s["index"] in index and "object.id" in s.get("properties", {})}
+
+
+def set_speed(node, rate, first=False):
+    """Make an app's stream play faster or slower, pitch included. 1 = normal.
+
+    PipeWire simply asks the app for its sound sooner or later. first: naming a resampler
+    quality (the default one) makes streams that needed no resampling so far respond.
+    """
+    extra = ' params = [ "resample.quality" 4 ]' if first else ""
+    for props in ([f"{{ rate: 1.0{extra} }}"] if first else []) + [f"{{ rate: {rate:.6f} }}"]:
+        subprocess.run(["pw-cli", "set-param", node, "Props", props],
+                       capture_output=True, timeout=5)
 
 
 def other_apps():
