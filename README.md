@@ -1,59 +1,127 @@
-# Turntable
+# Turntable mixer
 
-Mix a USB turntable (Numark PT01 USB) with Spotify on Bluetooth, headphones or speakers, with tone controls and VU meters.
+Mix a USB turntable with Spotify, another app or your own music files on Linux. Made for a touchscreen, and built around the Numark PT01 USB.
 
-Open it from the folder with:
+![The mixer: VU meters, waveforms, tone knobs, volume faders and crossfader](images/mixer.png)
 
-    /usr/bin/python3 app.py
+- **Mix:** tone knobs, volume and crossfader for two channels, played over Bluetooth, headphones or speakers
+- **See:** VU meters, waveforms, BPM and musical key
+- **Play:** loops, samples, filter, echo, reverb and bass swap
+- **Record:** the turntable as lossless FLAC, with a speed check and correction
+- **Automix:** fades to Spotify when a record side ends
 
-Spotify's snap only accepts remote control from normally started programs. Started from inside the Claude app, everything works except the Spotify keys and song.
+[The manual](MANUAL.md) explains every control.
 
-Close with the close key or Ctrl+Q. Needs a window of about 880 x 1020 pixels or more, such as half or all of the laptop screen.
+## What you need
 
-Made for a touchscreen: drag anywhere on a knob or fader, several fingers at once. The value shows in the black display. A mouse, wheel and arrow keys work too.
+- **Linux with PipeWire** as its sound system. Developed on Ubuntu 24.04; see [Tested on](#tested-on).
+- **A USB turntable** that Linux sees as a sound input. Without one you can still mix Spotify with another app or a file.
+- **A screen with room for a window of about 880 x 1020 pixels.**
+- **Spotify's desktop app**, if you want Spotify. The web player works as "another app" on the left channel.
 
-- **on:** turns a channel on or off. The meters show the turntable's input even when it is off.
-- **Knobs:** drag up or down; double-tap for 0 dB. **flat** sets all three to 0.
-- **Crossfader:** in the middle both play equally. Double-tap to centre. **only turntable / only spotify** glides to one side; press again for both.
-- **output:** choose where to play. **meter mix:** show the final mix instead of the turntable input. Tap the display to clear a clip light.
-- **Spotify** joins by itself when it plays on this computer. Closing the app gives it back its normal output.
-- **BPM:** shown for each source after about 11 seconds of music with a clear beat, always between 70 and 140. Tap a number to double it.
-- **source:** what the left channel plays: the turntable, another app that is playing (such as a browser), one of your recordings or any music file. Other sources get the neutral sound Spotify has, and their own knob positions. **pause** and **restart** work for files. Starts as the turntable each time the app opens.
-- **carry left** (pads page, Spotify): moves a loop of the Spotify song (the one playing, or the last four beats) to the left channel in time, fades to it and skips Spotify to the next song. Then fade to the right when you like. The left channel must be free. Spotify itself plays one song at a time per account.
-- **record:** saves the turntable to `Music/Turntable` as lossless FLAC, exactly as it arrives over USB: not affected by volume, tone, levelling or the on key.
-- **speed check:** play the same song (same version) on the record and on Spotify, together or one after the other. It compares the BPMs and shows how slow or fast the platter runs.
-- **fix speed:** makes a corrected copy of a recording (`... speed fixed +3.0%.flac`), using the last speed check. Pitch and tempo are both corrected, 1 dB quieter to leave room for peaks. The original stays. Check again if you change between 33 and 45.
-- **fx:** opens the effects page; the key reads "fx on" while a filter or the bass swap is active. Effects start neutral each time the app opens.
-  - **filter:** left removes highs, right removes lows. Double-tap for off.
-  - **strips:** hold and slide. Pick the effect in the middle; each source has its own strip, and both can be held at once. Lengths follow the source's BPM (100 if none is found).
-    - **roll** repeats the last 2/3 to 1/12 beat. The music keeps running underneath, so letting go lands on the beat.
-    - **filter** closes and opens once every 3 to 1/2 beats.
-    - **echo** repeats after 1/4 to 1 beat, like a tape: sliding bends the pitch. It rings on after you let go or fade out.
-    - **reverb** goes from small to large, and rings on too.
-  - **center lock:** the filter knob stops in the middle; lift the finger to go to the other side. Saved.
-  - **bass swap:** only one source keeps its bass; press again to swap. **fx off** clears the filters and gives both their bass back.
-  - **crossfader smooth / sharp:** sharp keeps both sources up until close to an end, for quick cuts. Saved.
-- **isolator:** tone knobs turned fully left remove their band completely instead of lowering it 12 dB. Bands split at 250 Hz and 2.5 kHz. Saved.
-- **pads:** opens the loops and samples page; the key reads "pads on" while something loops.
-  - **loop:** repeats the last 4 to 1/4 beats you heard, in time. Tap another length to change, or the lit one to return to the live sound, which kept running. Without a BPM, tap a key at the start and again at the end.
-  - **build-up:** one beat four times, then 1/2 and 1/4 beats, and after eight beats back to the live sound.
-  - **samples:** hold an empty pad to sample what plays (up to 10 s), then tap it to play. They follow the channel's volume, effects and on key, and are gone when the app closes. **clear a pad**, then a pad, empties it.
-- **Waveforms:** the last seconds of both sources, newest at the right: bass in orange, beats as lines. Tap that part of the display to switch to the Spotify song and back. Saved.
-- **set the 1** (pads page): tap on the first beat of a bar. The row under the waveform then counts eight bars, the last one in orange, and shows bar.beat.
-- **Key:** shown beside the BPM after about 20 seconds, as it really sounds (a slow platter lowers it). When both keys are known, the message line says "keys fit" or "keys clash". Can be wrong, mostly between related keys.
-- **automix:** when a record side ends (8 seconds without music, after at least 20 seconds of it), starts Spotify and fades to it in 4 seconds. The left channel must be on. Another app or a file counts as ended when it stops. Off each time the app opens. Very quiet passages can look like the end.
-- **play / next / back:** control the Spotify app; the display shows the song, cover and progress. Covers are downloaded from Spotify's image servers.
-- **Turntable sound:** levelled automatically to about -14 LUFS, like Spotify, so quiet and loud records match. A fixed low-end lift (+6 dB below about 400 Hz) adds body. A limiter stops peaks from distorting. The limiter, effects and loops (`limiter.c`, `fx.c`, `looper.c`) are compiled on first start with `cc`.
-- **Tone:** -12 to +12 dB. Spotify: 100 Hz, 1 kHz, 8 kHz. Turntable: 200 Hz, 1.2 kHz, 3.5 kHz.
-- **Automatic** output uses Bluetooth if connected, then the system default output. It never uses the turntable's own USB output, which is silent.
-- If the turntable or the output disconnects, the turntable stops. It never switches to the laptop mic or speakers by itself.
-- 0 VU = -18 dBFS.
-- Knob and fader positions are saved in `~/.config/turntable-mixer.json` when the app closes.
+## Install
 
-Tests: `/usr/bin/python3 -m unittest`
+These steps are for Ubuntu 24.04 and 26.04.
 
-Needs (already on this Ubuntu 24.04): PipeWire, pulseaudio-utils, python3-gi, python3-gi-cairo, gir1.2-gtk-4.0, python3-numpy, ffmpeg, gcc.
+1. Install the packages it uses:
+
+   ```bash
+   sudo apt install git gcc libc6-dev ffmpeg pipewire pipewire-pulse wireplumber pulseaudio-utils python3-gi python3-gi-cairo python3-numpy gir1.2-gtk-4.0
+   ```
+
+2. Download the mixer:
+
+   ```bash
+   git clone https://github.com/dooisweb/numark.git
+   cd numark
+   ```
+
+3. Start it:
+
+   ```bash
+   /usr/bin/python3 app.py
+   ```
+
+   The first start takes a moment, because it compiles three small audio plugins.
+
+4. Optional: add "Turntable mixer" to your app menu. Run this again if you move the folder.
+
+   ```bash
+   ./extras/install-launcher.sh
+   ```
+
+## First use
+
+1. Plug in the turntable's USB cable. The mixer should say "turntable connected".
+2. Press **on** in the turntable channel and play a record.
+3. Press **output** to choose where the sound goes.
+4. Play a song in Spotify. It joins the right channel by itself.
+
+Closing the mixer gives Spotify its normal output back.
+
+## If something doesn't work
+
+**"turntable not found"**
+Run `pactl list short sources` with the turntable plugged in. If it isn't listed, try another cable or USB port. If it is listed, your model has a name the mixer doesn't know: add part of that name to `TURNTABLE` near the top of `audio.py`.
+
+**The turntable became the computer's microphone or speaker**
+On systems with WirePlumber 0.4, such as Ubuntu 24.04, this rule prevents it for turntables with the same USB chip as the PT01. Restarting WirePlumber briefly interrupts all sound:
+
+```bash
+mkdir -p ~/.config/wireplumber/main.lua.d
+cp extras/51-turntable-not-default.lua ~/.config/wireplumber/main.lua.d/
+systemctl --user restart wireplumber
+```
+
+WirePlumber 0.5 and newer don't read this kind of file.
+
+**The Spotify keys don't work**
+Start the mixer from the app menu instead of from inside another program. Spotify's snap version refuses remote control from some programs.
+
+**The effects, loops or levelling are missing**
+The plugins could not be compiled. Check that `gcc` and `libc6-dev` are installed, then start the mixer again.
+
+## Update or remove
+
+Update, from the `numark` folder:
+
+```bash
+git pull
+```
+
+To remove it, delete the `numark` folder and these files:
+
+- `~/.local/share/applications/turntable-mixer.desktop`: the app menu entry
+- `~/.config/turntable-mixer.json`: your settings
+- `~/.config/wireplumber/main.lua.d/51-turntable-not-default.lua`: the optional rule
+
+Your recordings stay in `Music/Turntable`.
+
+## Privacy
+
+The mixer has no account and no tracking. Its only internet use is downloading the cover of the current song from Spotify's image servers.
+
+## Tested on
+
+| System | What was tested |
+|---|---|
+| Ubuntu 24.04, PipeWire 1.0.5 | Developed and used with a Numark PT01 USB and Spotify's snap; clean install with a simulated turntable |
+| Ubuntu 26.04, PipeWire 1.6.2 | Clean install with a simulated turntable only |
+
+Other distributions with PipeWire, GTK 4.10 or newer and Python 3 may work, but nobody has tried them yet.
+
+## Contributing
+
+Bug reports and pull requests are welcome. For a bug, include your Linux version, your turntable model and any message in the terminal. Run the tests before a pull request:
+
+```bash
+/usr/bin/python3 -m unittest
+```
+
+`app.py` is the window, `mixer.py` the audio routing, `widgets.py` the knobs and display, and the `.c` files the audio plugins.
 
 ## License
 
 Copyright (C) 2026 david (dooisweb). Licensed under the GNU General Public License, version 3: see [LICENSE](LICENSE). It comes without any warranty.
+
+This is an independent project, not made or endorsed by Numark or Spotify.
